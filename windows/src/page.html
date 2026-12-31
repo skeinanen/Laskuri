@@ -123,6 +123,8 @@ html[data-plat="android"] .gear{border:none;padding:6px}
 .amount{flex:none}
 @media (max-width:600px){.grid3{grid-template-columns:1fr 1fr}.tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}.tabs::-webkit-scrollbar{display:none}.tab{flex:none}.modalfoot #dirty{display:none}}
 #settingsview{z-index:30}
+.goodbox{background:var(--good-soft);color:var(--good);border-radius:10px;padding:12px 14px;font-size:.95rem}
+.goodbox b{display:block;font-size:1.05rem;margin-bottom:2px}
 .sumcard{border-color:var(--accent)}
 .sumcard table td,.sumcard table th{white-space:nowrap}
 #settingsview .modalbox{height:min(760px,100%)}
@@ -169,7 +171,7 @@ html[data-plat="android"] .gear{border:none;padding:6px}
   <section class="panel" id="sendsec" hidden>
     <h2>3. Lähetä</h2>
     <p class="muted" id="acctinfo"></p>
-    <div id="already" class="warnbox" hidden></div>
+    <div id="already" class="goodbox" hidden></div>
     <div class="row">
       <button type="button" class="ghost" id="test">Testaa (kaikki minulle)</button>
       <button type="button" id="sendall">Lähetä kaikki</button>
@@ -351,7 +353,7 @@ function save(){ if(!editing) persist(); }
 function persist(){ const t=JSON.stringify(cfg,null,2); try{ localStorage.setItem(KEY,t); }catch(e){} try{ if(A) A.saveConfig(t); }catch(e){} }
 const H = window.chrome&&chrome.webview ? chrome.webview.hostObjects.Hemma : null; // async proxy, for dialogs
 const PLAT = H ? "win" : A ? "android" : "ios"; document.documentElement.dataset.plat=PLAT;
-const VERSION = {win:"1.1", android:"1.1", ios:"2.3"}[PLAT];
+const VERSION = {win:"1.1.1", android:"1.1.1", ios:"2.3"}[PLAT];
 const PLATNAME = {win:"Windowsille", android:"Androidille", ios:"iPhonelle"}[PLAT];
 function folderBase(){ return (cfg.files&&cfg.files.folder)||(A?A.defaultFolder():""); }
 function showFolder(){ const el=document.getElementById("folderpath"); if(el) el.textContent=folderBase()||"(ei käytössä)"; }
@@ -534,7 +536,7 @@ window.hemmaSendDone=(okCount,failCount)=>{
   busy=false; const t=window.__mode==="test", note=document.getElementById("sendnote");
   note.className=failCount?"note err":"note";
   note.textContent = failCount ? `${okCount} lähti, ${failCount} epäonnistui. Korjaa ja paina uudelleen; jo lähteneet lähtevät silloin uudestaan.`
-    : t ? `Testit lähetetty (${okCount}). Tarkista ne sähköpostistasi ja paina sitten Lähetä kaikki.` : `Kaikki ${okCount} viestiä lähetetty. Laskelmat ja raportit tallennettiin kansioon ${window.__saved||folderBase()}.`;
+    : t ? (sentLog()?`Testit lähetetty (${okCount}).`:`Testit lähetetty (${okCount}). Tarkista ne sähköpostistasi ja paina sitten Lähetä kaikki.`) : `Kaikki ${okCount} viestiä lähetetty. Laskelmat ja raportit tallennettiin kansioon ${window.__saved||folderBase()}.`;
   if(!t && okCount && !failCount){
     try{ localStorage.setItem("hemma-sent-"+monthTag(), JSON.stringify({at:new Date().toLocaleString("fi-FI"), n:okCount})); }catch(e){}
   }
@@ -623,6 +625,7 @@ function summaryCard(){
     ${line("Tuolivuokrat",rent)}${line("Tuotemyynti",pr)}${line("Provisiot",prov.map(x=>-x))}${line("Salongille",net,"total")}
     </tbody></table></div></div></details></article>`;
 }
+function sentText(log){ const k=kkGen(); return `${k.charAt(0).toUpperCase()+k.slice(1)} laskelmat lähetetty ${String(log.at).replace(/(\d{1,2})\.(\d{2})\.\d{2}$/,"$1.$2")}.`; }
 function shareLabel(){ return PLAT==="ios"?"Jaa liitteet":"Tallenna liitteet kansioon"; }
 let armed=null;
 function updateSendButtons(){
@@ -631,7 +634,7 @@ function updateSendButtons(){
   const has=A&&A.hasPassword();
   info.hidden = PLAT==="ios";
   info.textContent = !A ? "Lähetys toimii vain Hemma-sovelluksessa." : has ? `Lähettäjä ${cfg.acct.user}.`+(cfg.dev&&cfg.dev.showTest?` Testi menee osoitteeseen ${cfg.acct.test||cfg.acct.user}.`:"") : "Sähköpostitilin salasana puuttuu. Lisää se Asetuksista (ratas oikealla ylhäällä) kohdasta Sähköpostitili.";
-  const log=sentLog(); al.hidden=!log; if(log) al.textContent=`${kk()} on jo lähetetty ${log.at}. Lähetä kaikki pyytää vahvistuksen.`;
+  const log=sentLog(); al.hidden=!log; if(log){ const PR=["Hienosti hoidettu!","Mahtavaa, homma hoidettu!","Taas yksi kuukausi paketissa!","Loistavaa työtä!","Kiitos, kaikki lähti!"]; al.innerHTML=""; const hb=document.createElement("b"); hb.textContent=PR[new Date().getDate()%PR.length]+" 🎉"; al.appendChild(hb); al.appendChild(document.createTextNode(sentText(log))); const cb=document.createElement("button"); cb.type="button"; cb.className="ghost small"; cb.textContent="Tyhjennä laskelmat"; cb.style.cssText="display:flex;width:100%;margin-top:10px"; cb.onclick=async()=>{ if(!(await ask("Tyhjennetäänkö laskelmat?","Tyhjennä"))) return; const b=document.getElementById("clearall"); b.click(); b.click(); }; al.appendChild(cb); }
   if(!armed) s.textContent="Lähetä kaikki", s.classList.remove("danger");
 }
 
@@ -726,7 +729,7 @@ document.getElementById("sendall").onclick=()=>{ cfTest=false;
   if(missRep.length) warn.push("Raportti puuttuu: "+missRep.join(", "));
   if(missMail.length) warn.push("Sähköposti puuttuu: "+missMail.join(", "));
   if(!toT) warn.push("Kirjanpidon sähköposti puuttuu");
-  const log=sentLog(); if(log) warn.push(`${kk()} on jo lähetetty ${log.at}`);
+  const log=sentLog(); if(log) warn.push(sentText(log));
   document.getElementById("cf-q").textContent=`Olet lähettämässä ${kkGen()} laskelmat.`; cfRows();
   const w=document.getElementById("cf-warn"); w.hidden=!warn.length; w.innerHTML=warn.map(x=>`<div>${esc(x)}</div>`).join("");
   document.getElementById("confirm").hidden=false; document.body.classList.add("lock"); document.getElementById("cf-cancel").focus();

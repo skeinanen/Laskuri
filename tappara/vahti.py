@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tappara-vahti: seuraa joukkueen Liiga-pelejä ja lähettää ilmoituksen puhelimeen (ntfy).
 
-Ajetaan GitHub Actionsissa 15 minuutin välein. Jos pelin alkuun on alle
+Ajetaan GitHub Actionsissa muutaman kerran päivässä; jo käsitelty peli ohitetaan. Jos pelin alkuun on alle
 "aloita_minuuttia_ennen" minuuttia tai peli on käynnissä, skripti jää seuraamaan
 peliä ja lopettaa, kun peli on päättynyt.
 
@@ -25,11 +25,27 @@ TURNAUKSET = ["runkosarja", "playoffs", "playout", "qualifications"]
 HERE = os.path.dirname(os.path.abspath(__file__))
 CFG = json.load(open(os.path.join(HERE, "asetukset.json"), encoding="utf-8"))
 JOUKKUE = CFG.get("joukkue", "tappara").lower()
+TILA = os.path.join(HERE, "tila", "kasitellyt.json")  # säilyy ajojen välillä Actionsin välimuistissa
 TOPIC = os.environ.get("NTFY_TOPIC", "").strip()
 
 
 def log(*a):
     print(datetime.now(HKI).strftime("%H:%M:%S"), *a, flush=True)
+
+
+def kasitellyt():
+    try:
+        with open(TILA, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def merkitse(g):
+    lista = (kasitellyt() + [f"{g['season']}:{g['id']}"])[-20:]
+    os.makedirs(os.path.dirname(TILA), exist_ok=True)
+    with open(TILA, "w", encoding="utf-8") as f:
+        json.dump(lista, f)
 
 
 def hae(url):
@@ -86,7 +102,7 @@ def laheta(otsikko, viesti, tagi="ice_hockey"):
     log("ILMOITUS:", otsikko, "|", viesti)
     if not TOPIC:
         log("NTFY_TOPIC puuttuu, ei lähetetä")
-        return
+        return False
     wa = "https://wa.me/?text=" + urllib.parse.quote(viesti)
     body = {
         "topic": TOPIC,
@@ -107,10 +123,11 @@ def laheta(otsikko, viesti, tagi="ice_hockey"):
         try:
             with urllib.request.urlopen(req, timeout=20) as r:
                 log("ntfy", r.status)
-                return
+                return True
         except Exception as e:
             log("ntfy-virhe", e)
             time.sleep(3)
+    return False
 
 
 def kentat(g, e=None):
@@ -218,10 +235,13 @@ def seuraa(g):
                 omat = f["k"] if oma(g["homeTeam"]) else f["v"]
                 vast = f["v"] if oma(g["homeTeam"]) else f["k"]
                 log("peli päättyi", f["k"], "-", f["v"], g.get("finishedType"))
+                ok = True
                 if omat < vast and CFG.get("ilmoita_tappio", True):
-                    laheta(f"Tappio {f['koti']}–{f['vieras']} {f['k']}–{f['v']}{f['lisa']}", muotoile("tappio", f), "disappointed")
+                    ok = laheta(f"Tappio {f['koti']}–{f['vieras']} {f['k']}–{f['v']}{f['lisa']}", muotoile("tappio", f), "disappointed")
                 elif omat > vast and CFG.get("ilmoita_voitto"):
-                    laheta(f"Voitto {f['koti']}–{f['vieras']} {f['k']}–{f['v']}{f['lisa']}", muotoile("voitto", f), "tada")
+                    ok = laheta(f"Voitto {f['koti']}–{f['vieras']} {f['k']}–{f['v']}{f['lisa']}", muotoile("voitto", f), "tada")
+                if ok:  # epäonnistunut lähetys yritetään uudelleen seuraavassa ajossa
+                    merkitse(g)
                 return
         time.sleep(vali)
     log("aikaraja täynnä, lopetetaan")
@@ -269,9 +289,12 @@ def main():
         return ohjelma()
     nyt = datetime.now(timezone.utc)
     ennen = timedelta(minutes=int(CFG.get("aloita_minuuttia_ennen", 60)))
-    # Ajo kerran päivässä: mukaan myös tänään jo päättynyt peli (raportti lähetetään heti).
-    pelit = paivan_pelit(nyt.astimezone(HKI).date().isoformat())
-    pelit = [g for g in pelit if alkaa(g) - ennen <= nyt <= alkaa(g) + timedelta(hours=12)]
+    # GitHub voi käynnistää ajon tunteja myöhässä: mukaan myös 12 h sisällä alkaneet pelit, vaikka vuorokausi olisi vaihtunut.
+    tanaan = nyt.astimezone(HKI).date()
+    pelit = paivan_pelit((tanaan - timedelta(days=1)).isoformat()) + paivan_pelit(tanaan.isoformat())
+    valmiit = kasitellyt()
+    pelit = [g for g in pelit if alkaa(g) - ennen <= nyt <= alkaa(g) + timedelta(hours=12)
+             and f"{g['season']}:{g['id']}" not in valmiit]
     if not pelit:
         log("Ei seurattavaa peliä nyt.")
         return
